@@ -1,0 +1,4 @@
+interface:
+  display_name: "数字化评测报告编制"
+  short_description: "根据模板、打分表和汇编材料生成并校验中小企业数字化水平评测报告"
+  default_prompt: "使用 $digitalization-evaluation-report 根据附件评测模板、现场打分表和验收汇编生成完整评测报告。"

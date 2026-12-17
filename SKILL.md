@@ -1,0 +1,105 @@
+---
+name: digitalization-evaluation-report
+description: "根据评测报告模板、现场评测打分表和企业评测验收汇编生成完整的中小企业数字化水平评测报告。适用于需要填写15个基础采集项、16个经营场景、3.3定级表、第四章分数、佐证图片及严格保留Word模板格式的任务。"
+---
+
+# 数字化水平评测报告编制
+
+用确定性脚本处理大体积旧版Word、图片锚点、分数勾稽和模板格式，避免手工抄录或重写模板。
+
+开始前完整读取 [references/report_rules.md](references/report_rules.md)。生成 `project_config.json` 前读取 [references/project_config.md](references/project_config.md)。
+
+## 必需输入
+
+- 评测报告模板：`.docx`
+- 现场评测打分表：`.xlsx`
+- 企业评测验收汇编：`.doc`；若为`.docx`，先提取为同一数据模式，不得改变段落和图片锚点顺序
+
+运行环境需有Python以及`python-docx`、`openpyxl`、`Pillow`。旧版`.doc`使用Skill自带解析器，不要求LibreOffice；仅当环境提供Office/LibreOffice时做最终逐页渲染。
+
+## 执行流程
+
+### 1. 准备只读副本
+
+```bash
+python scripts/prepare_inputs.py \
+  --template <模板.docx> \
+  --scorebook <打分表.xlsx> \
+  --compilation <汇编.doc> \
+  --workdir <任务工作目录>
+```
+
+输出`workdir/inputs`和`workdir/extracted`。原文件不得改写。阅读`template_structure.txt`和`score_workbook.txt`确认版本。
+
+### 2. 解析汇编
+
+```bash
+python scripts/extract_legacy_doc.py \
+  --doc <workdir/inputs/汇编.doc> \
+  --outdir <workdir/extracted/compilation>
+```
+
+检查三项计数：
+
+- `source_paragraphs.json`中的图片锚点总数；
+- `image_index.json`中非`INVALID`的图片出现次数；
+- 人工抽查重复图片和缺图位置。
+
+若锚点数大于有效图片数，为每个无嵌入图片的锚点传一个`--missing-anchor`；标题串段时传`--caption-override`。不得用顺延映射掩盖差额。
+
+### 3. 生成报告数据
+
+```bash
+python scripts/build_report_data.py \
+  --extracted <workdir/extracted/compilation> \
+  --scorebook <workdir/inputs/打分表.xlsx> \
+  --out <workdir/extracted/compilation/report_data.json> \
+  [--missing-anchor 段落号:数量 ...] \
+  [--caption-override "段落号|图片标题" ...]
+```
+
+核对输出中的`totals`、15个基础项和16个场景。基础题选项来自打分表打“√”行；经营场景等级和描述来自汇编场景表。
+
+### 4. 生成项目配置
+
+从汇编申请表、项目改造内容和打分表事实起草`project_config.json`，字段见 [references/project_config.md](references/project_config.md)。不得虚构财务、资质、投资或系统事实。
+
+### 5. 生成DOCX
+
+```bash
+python scripts/build_report.py \
+  --template <workdir/inputs/模板.docx> \
+  --data <workdir/extracted/compilation/report_data.json> \
+  --images <workdir/extracted/compilation/images> \
+  --config <workdir/project_config.json> \
+  --output <交付目录/企业名称+数字化水平评测报告.docx>
+```
+
+脚本从模板副本修改，保留未涉及内容的OOXML；不得改用空白文档重建。
+
+### 6. 校验与修正
+
+```bash
+python scripts/validate_report.py \
+  --report <输出的docx> \
+  --data <report_data.json> \
+  --template <模板.docx> \
+  --config <project_config.json> \
+  --out <任务工作目录/validation.json>
+```
+
+`validate_report.py`未通过时不能交付。修正后重跑直至通过。若环境有Office/LibreOffice，再渲染PDF/PNG逐页检查；无渲染器时在交付说明中明确，并已完成结构、格式和OOXML校验。
+
+## 关键决策
+
+- 15个基础题和第四章分数：打分表。
+- 16个经营场景汇总表和判定依据：汇编。
+- 模板已有格式：只替换文字/数字，不主动设置字体、字号、加粗或下划线。
+- 第二章正文：仿宋_GB2312、三号、首行缩进2字符、单倍行距。
+- 基础题具体选项：打“√”的原文，不加“☑”和分值，仿宋_GB2312三号。
+- 基础题得分：只写一个阿拉伯数字。
+- 附件2只放图片标题和图片；场景正文只放判定等级、判定依据、图片标题和图片。
+- 经营场景描述中的“原有场景/改造场景”：仿宋_GB2312五号加粗，其余五号不加粗。
+- 图片居中、单倍行距，保持比例。
+
+完整规则以 [references/report_rules.md](references/report_rules.md) 为准。
