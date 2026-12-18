@@ -36,6 +36,11 @@ SCENARIO_NAMES = [
 ]
 
 
+def fmt_score(value: float) -> str:
+    text = f"{float(value):.2f}".rstrip("0").rstrip(".")
+    return text if text else "0"
+
+
 def clean_visible(text: str) -> str:
     text = (
         text.replace("\x01", " ")
@@ -69,7 +74,7 @@ def is_prompt_block(text: str) -> bool:
         return True
     return bool(
         re.fullmatch(
-            r"(产品设计\*?|工艺设计|营销管理\*?|售后服务|计划排程|生产管控\*?|质量管理\*?|设备管理\*?|安全生产\*?|能耗管理\*?|采购管理\*?|仓储物流\*?|财务管理\*?|人力资源|协同办公|决策支持)\s*[-—]\s*(一级|二级|三级|四级)",
+            r"(产品设计\*?|工艺设计|营销管理\*?|售后服务|计划排程|生产管控\*?|质量管理\*?|设备管理\*?|安全生产\*?|能耗管理\*?|采购管理\*?|仓储物流\*?|财务管理\*?|人力资源|协同办公|决策支持)\s*[-—]\s*(一级|二级|三级|四级|无)",
             compact,
         )
     )
@@ -112,7 +117,9 @@ def parse_args() -> argparse.Namespace:
     return ap.parse_args()
 
 
-def concluding_word(delta: float, tolerance: float = 1e-9) -> str:
+def concluding_word(delta: float, relative_percent: float, tolerance: float = 1e-9) -> str:
+    if abs(relative_percent) <= 1.0:
+        return "持平"
     if abs(delta) <= tolerance:
         return "持平"
     return "增加" if delta > 0 else "降低"
@@ -130,10 +137,11 @@ def comparison_suffix(calculated: str, selected_labels: list[str]) -> str:
     return ""
 
 
-def build_effect_calculations(paras: list[dict], base: list[dict]) -> dict[str, str]:
+def build_effect_calculations(paras: list[dict], base: list[dict]) -> tuple[dict[str, str], dict[str, str]]:
     """Extract efficiency calculations only when the compilation contains enough numeric evidence."""
     raw = [x["text"] for x in paras]
     result: dict[str, str] = {}
+    conclusions: dict[str, str] = {}
     selected = {
         sec["name"]: [x["label"] for x in sec["choices"]]
         for sec in base
@@ -156,7 +164,8 @@ def build_effect_calculations(paras: list[dict], base: list[dict]) -> dict[str, 
             after_label = f"改造后（{periods[1]}）" if len(periods) >= 2 else "改造后"
             m0, m1 = e0 / r0 * 1000, e1 / r1 * 1000  # kgce per 100 yuan revenue
             delta = (m1 - m0) / m0 * 100 if m0 else 0.0
-            conclusion = concluding_word(m1 - m0)
+            conclusion = concluding_word(m1 - m0, delta)
+            conclusions["绿色低碳"] = conclusion
             direction = f"降低约{abs(delta):.2f}%" if delta < 0 else f"增加约{delta:.2f}%"
             result["绿色低碳"] = (
                 f"计算说明：{before_label}综合能源消费量为{e0:,.2f}吨标准煤、营业收入为{r0:,.2f}百元，"
@@ -183,7 +192,8 @@ def build_effect_calculations(paras: list[dict], base: list[dict]) -> dict[str, 
         q0, q1 = float(qm.group(1)), float(qm.group(2))
         diff = q1 - q0
         rel = diff / q0 * 100 if q0 else 0.0
-        conclusion = concluding_word(diff)
+        conclusion = concluding_word(diff, rel)
+        conclusions["产品质量"] = conclusion
         periods = re.findall(r"\d{4}年\d+[-—~至]\d+月", quality_text)
         before_label = f"改造前（{periods[0]}）" if len(periods) >= 1 else "改造前"
         after_label = f"改造后（{periods[1]}）" if len(periods) >= 2 else "改造后"
@@ -208,7 +218,8 @@ def build_effect_calculations(paras: list[dict], base: list[dict]) -> dict[str, 
             before_pc, after_pc = before_rev / before_people, after_rev / after_people
             diff = after_pc - before_pc
             pct = diff / before_pc * 100 if before_pc else 0.0
-            conclusion = concluding_word(diff)
+            conclusion = concluding_word(diff, pct)
+            conclusions["市场表现"] = conclusion
             direction = f"增加{diff:.2f}万元/人，增幅约{pct:.2f}%" if diff > 0 else f"减少{abs(diff):.2f}万元/人，降幅约{abs(pct):.2f}%" if diff < 0 else "持平"
             result["市场表现"] = (
                 f"计算说明：改造前（前年）人均营业收入＝{before_rev:,.2f}÷{before_people:.0f}≈{before_pc:.2f}万元/人；"
@@ -225,7 +236,8 @@ def build_effect_calculations(paras: list[dict], base: list[dict]) -> dict[str, 
                 v0, v1 = c0 / before_rev * 100, c1 / after_rev * 100
                 vd = v1 - v0
                 vp = vd / v0 * 100 if v0 else 0.0
-                vc = concluding_word(vd)
+                vc = concluding_word(vd, vp)
+                conclusions["价值效益"] = vc
                 vdir = f"增加{vd:.2f}元，增幅约{vp:.2f}%" if vd > 0 else f"减少{abs(vd):.2f}元，降幅约{abs(vp):.2f}%" if vd < 0 else "持平"
                 result["价值效益"] = (
                     f"计算说明：改造前（{y0}年）每百元营业收入成本＝{c0:,.2f}÷{before_rev:,.2f}×100≈{v0:.2f}元；"
@@ -233,7 +245,62 @@ def build_effect_calculations(paras: list[dict], base: list[dict]) -> dict[str, 
                     f"改造后较改造前{vdir}，结论为{vc}；"
                     f"{comparison_suffix(vc, selected.get('价值效益', []))}"
                 )
-    return result
+
+    funding_text = " ".join(
+        clean_visible(t) for t in raw
+        if "数字化投入" in t or "营业收入合计" in t or "平均比例" in t
+    )
+    avg_inv_m = re.search(
+        r"平均数字化投入总额[^。；]{0,40}?\[?\s*([\d,.]+)\s*\]?\s*万元/年",
+        funding_text,
+    )
+    total_rev_m = re.search(
+        r"三年营业收入合计[为是：:]*\s*\[?\s*([\d,.]+)\s*\]?\s*万元",
+        funding_text,
+    )
+    total_inv_m = re.search(
+        r"三年数字化总投入[为是：:]*\s*\[?\s*([\d,.]+)\s*\]?\s*万元",
+        funding_text,
+    )
+    explicit_ratio_m = re.search(
+        r"平均数字化投入总额占营业额的平均比例\s*[为是：:]?\s*([\d.]+)\s*%",
+        funding_text,
+    )
+    if explicit_ratio_m:
+        ratio = float(explicit_ratio_m.group(1))
+        detail = []
+        if avg_inv_m:
+            detail.append(f"近三年平均数字化投入总额为{float(avg_inv_m.group(1).replace(',', '')):,.2f}万元/年")
+        if total_rev_m:
+            detail.append(f"三年营业收入合计为{float(total_rev_m.group(1).replace(',', '')):,.2f}万元")
+        if total_inv_m:
+            detail.append(f"三年数字化总投入为{float(total_inv_m.group(1).replace(',', '')):,.2f}万元")
+        prefix = "；".join(detail) + "。" if detail else ""
+        result["资金保障"] = (
+            f"计算说明：汇编材料已计算近三年数字化投入占比，{prefix}"
+            f"近三年平均数字化投入总额占营业额的平均比例为{ratio:.2f}%。"
+        )
+    elif total_inv_m and total_rev_m:
+        total_inv = float(total_inv_m.group(1).replace(",", ""))
+        total_rev = float(total_rev_m.group(1).replace(",", ""))
+        if total_rev:
+            ratio = total_inv / total_rev * 100
+            result["资金保障"] = (
+                f"计算说明：近三年数字化总投入为{total_inv:,.2f}万元，三年营业收入合计为{total_rev:,.2f}万元，"
+                f"近三年数字化投入占营业额比例＝{total_inv:,.2f}÷{total_rev:,.2f}×100≈{ratio:.2f}%。"
+            )
+    elif avg_inv_m and total_rev_m:
+        avg_inv = float(avg_inv_m.group(1).replace(",", ""))
+        total_rev = float(total_rev_m.group(1).replace(",", ""))
+        avg_rev = total_rev / 3
+        if avg_rev:
+            ratio = avg_inv / avg_rev * 100
+            result["资金保障"] = (
+                f"计算说明：近三年平均数字化投入总额为{avg_inv:,.2f}万元/年，三年营业收入合计为{total_rev:,.2f}万元，"
+                f"近三年平均营业额＝{total_rev:,.2f}÷3≈{avg_rev:,.2f}万元/年，"
+                f"平均占比＝{avg_inv:,.2f}÷{avg_rev:,.2f}×100≈{ratio:.2f}%。"
+            )
+    return result, conclusions
 
 
 def main() -> None:
@@ -303,19 +370,22 @@ def main() -> None:
     i = offset
     while i + 2 < len(cells):
         name, level, desc = cells[i], cells[i + 1], cells[i + 2]
-        if level not in {"一级", "二级", "三级", "四级"}:
+        if level not in {"一级", "二级", "三级", "四级", "无"}:
             break
         name = name.split("-", 1)[0].replace("*", "").strip()
         if name == "售后管理":
             name = "售后服务"
-        summary[name] = {"level": level, "description": desc}
+        summary[name] = {
+            "level": level,
+            "description": "企业不涉及该场景" if level == "无" else desc,
+        }
         i += 3
     if set(SCENARIO_NAMES) - set(summary):
         raise ValueError(f"Scenario summary missing: {sorted(set(SCENARIO_NAMES) - set(summary))}")
 
     scenario_starts = []
     for name in SCENARIO_NAMES:
-        pattern = re.compile(rf"^{re.escape(name)}\*?\s*[-—]\s*(一级|二级|三级|四级)$")
+        pattern = re.compile(rf"^{re.escape(name)}\*?\s*[-—]\s*(一级|二级|三级|四级|无)$")
         match = next(
             (j for j in range(summary_idx + 3, len(paras)) if pattern.fullmatch(clean_visible(paras[j]["text"]))),
             None,
@@ -375,9 +445,15 @@ def main() -> None:
         for row in range(opt_start, opt_end + 1):
             if str(ws1.cell(row, 10).value or "").strip() == "√":
                 label = re.sub(r"^[□☑]\s*", "", clean_visible(str(ws1.cell(row, 11).value or "")))
-                choices.append({"row": row, "label": label, "points": float(ws1.cell(row, 13).value or 0)})
-        score = round(float(ws1.cell(score_row, 3).value or 0), 4)
-        max_score = round(float(ws1.cell(score_row, 4).value or 0), 4)
+                choices.append(
+                    {
+                        "row": row,
+                        "label": label,
+                        "points": round(float(ws1.cell(row, 13).value or 0), 2),
+                    }
+                )
+        score = round(float(ws1.cell(score_row, 3).value or 0), 2)
+        max_score = round(float(ws1.cell(score_row, 4).value or 0), 2)
         end = starts[i + 1] - 1 if i + 1 < len(starts) else summary_idx - 1
         base.append(
             {
@@ -392,7 +468,6 @@ def main() -> None:
                 "anchor_count": sum(int(paras[j]["pics"]) for j in range(starts[i], end + 1)),
             }
         )
-        all_scores.append(score)
 
     scenarios = []
     for i, name in enumerate(SCENARIO_NAMES):
@@ -413,17 +488,64 @@ def main() -> None:
             }
         )
 
-    foundation = round(sum(all_scores[:7]), 4)
-    management = round(sum(all_scores[7:11]), 4)
-    effectiveness = round(sum(all_scores[11:15]), 4)
-    total = round(sum(all_scores), 4)
     scenario_level = ws2["B29"].value or ""
     overall_level = ws1["I5"].value or ""
-    effect_calculations = build_effect_calculations(paras, base)
+    effect_calculations, effect_conclusions = build_effect_calculations(paras, base)
+    # Policy for questions 12-15: use the calculated direction; relative change
+    # within +/-1% is treated as flat rather than increase/decrease.
+    for section in base[11:15]:
+        conclusion = effect_conclusions.get(section["name"])
+        original_labels = [x["label"] for x in section["choices"]]
+        if not conclusion or conclusion in original_labels:
+            continue
+        spec = BASE_SPECS[section["number"] - 1]
+        opt_start, opt_end = spec[3], spec[4]
+        target_choice = None
+        for row in range(opt_start, opt_end + 1):
+            label = re.sub(r"^[□☑]\s*", "", clean_visible(str(ws1.cell(row, 11).value or "")))
+            if conclusion in label:
+                target_choice = {
+                    "row": row,
+                    "label": label,
+                    "points": round(float(ws1.cell(row, 13).value or 0), 2),
+                }
+                break
+        if target_choice is None:
+            continue
+        old_score = section["score"]
+        old_suffix = comparison_suffix(conclusion, original_labels)
+        if conclusion == "持平":
+            new_suffix = (
+                "汇编指标变化幅度不超过1%，按规则判定为持平；"
+                f"原打分表勾选“{original_labels[0]}”、得{fmt_score(old_score)}分，"
+                f"报告调整为持平，得分按打分表“持平”档{fmt_score(target_choice['points'])}分。"
+            )
+        else:
+            new_suffix = (
+                f"根据汇编数据计算结果，报告选择“{conclusion}”；"
+                f"原打分表勾选“{original_labels[0]}”、得{fmt_score(old_score)}分，"
+                f"报告调整为“{conclusion}”，得分按打分表“{conclusion}”档{fmt_score(target_choice['points'])}分。"
+            )
+        if old_suffix and old_suffix in effect_calculations.get(section["name"], ""):
+            effect_calculations[section["name"]] = effect_calculations[section["name"]].replace(
+                old_suffix, new_suffix
+            )
+        section["scorebook_original_choices"] = section["choices"]
+        section["scorebook_original_score"] = old_score
+        section["choices"] = [target_choice]
+        section["score"] = target_choice["points"]
+        section["calculated_result"] = conclusion
+        section["score_policy_adjusted"] = "12-15题按计算结果选择；相对变化绝对值不超过1%时按持平处理"
+
     if args.effect_calc_file:
         effect_calculations.update(
             json.loads(args.effect_calc_file.resolve().read_text("utf-8"))
         )
+    all_scores = [round(float(x["score"]), 2) for x in base]
+    foundation = round(sum(all_scores[:7]), 2)
+    management = round(sum(all_scores[7:11]), 2)
+    effectiveness = round(sum(all_scores[11:15]), 2)
+    total = round(sum(all_scores), 2)
     data = {
         "base": base,
         "scenarios": scenarios,
@@ -437,7 +559,7 @@ def main() -> None:
             "overall_level": overall_level,
             "scenario_counts": {
                 level: sum(1 for x in scenarios if x["level"] == level)
-                for level in ("一级", "二级", "三级", "四级")
+                for level in ("一级", "二级", "三级", "四级", "无")
             },
         },
     }

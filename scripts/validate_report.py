@@ -14,7 +14,7 @@ from docx.oxml.ns import qn
 
 
 def fmt(value: float) -> str:
-    return f"{value:.4f}".rstrip("0").rstrip(".")
+    return f"{value:.2f}".rstrip("0").rstrip(".")
 
 
 def run_font_ok(run, name: str, size: float) -> bool:
@@ -105,6 +105,20 @@ def main() -> None:
     checks["base_scores_exact"] = scores == [
         f"得分：{fmt(float(x['score']))}" for x in data["base"]
     ]
+    checks["score_precision_two_decimals_ok"] = all(
+        abs(float(x["score"]) - round(float(x["score"]), 2)) < 1e-9
+        and all(abs(float(c["points"]) - round(float(c["points"]), 2)) < 1e-9 for c in x["choices"])
+        for x in data["base"]
+    )
+    checks["near_one_percent_flat_policy_ok"] = all(
+        x["name"] not in {"绿色低碳", "产品质量", "市场表现", "价值效益"}
+        or not x.get("score_policy_adjusted")
+        or (
+            x["choices"][0]["label"] == x.get("calculated_result")
+            and abs(float(x["score"]) - float(x["choices"][0]["points"])) < 1e-9
+        )
+        for x in data["base"]
+    )
     checks["proof_label_count"] = sum(t == "证明材料：" for t in texts)
     checks["proof_label_count_ok"] = checks["proof_label_count"] == 15
     checks["extra_effect_text_absent"] = not any(
@@ -145,15 +159,26 @@ def main() -> None:
         runs = paragraph.runs
         text = scenario_table.cell(row, 3).text
         prefix = next((x for x in ("原有场景", "改造场景") if text.startswith(x)), "")
-        if not (
+        common_ok = (
+            all(run_font_ok(r, "仿宋_GB2312", 10.5) for r in runs)
+            and paragraph.alignment is not None
+            and int(paragraph.alignment) == 3
+        )
+        if data["scenarios"][row - 1]["level"] == "无":
+            if not (
+                text.strip() == "企业不涉及该场景"
+                and len(runs) == 1
+                and runs[0].bold is False
+                and common_ok
+            ):
+                desc_ok = False
+        elif not (
             prefix
             and len(runs) == 2
             and runs[0].text == prefix
             and runs[0].bold is True
             and runs[1].bold is False
-            and all(run_font_ok(r, "仿宋_GB2312", 10.5) for r in runs)
-            and paragraph.alignment is not None
-            and int(paragraph.alignment) == 3
+            and common_ok
         ):
             desc_ok = False
     checks["scenario_table_description_format_ok"] = desc_ok

@@ -144,72 +144,46 @@ def word_text(word_doc: bytes, table: bytes) -> tuple[str, dict]:
     return text, {"ident": hex(ident), "nfib": nfib, "flags": hex(flags), "pieces": n}
 
 
-def jpeg_end(blob: bytes, start: int) -> int | None:
-    i, n = start + 2, len(blob)
-    while i < n:
-        if blob[i] != 0xFF:
-            i += 1
-            continue
-        while i < n and blob[i] == 0xFF:
-            i += 1
-        if i >= n:
-            return None
-        marker = blob[i]
-        i += 1
-        if marker == 0xD9:
-            return i
-        if marker == 0xDA:
-            while i + 1 < n:
-                j = blob.find(b"\xff", i)
-                if j < 0 or j + 1 >= n:
-                    return None
-                k = j + 1
-                while k < n and blob[k] == 0xFF:
-                    k += 1
-                if k >= n:
-                    return None
-                if blob[k] in (0x00,) or 0xD0 <= blob[k] <= 0xD7:
-                    i = k + 1
-                    continue
-                i = j
+def officeart_images(blob: bytes) -> list[dict]:
+    """Read OfficeArt BLIP records in stream order.
+
+    Word 97 stores raster evidence as OfficeArtBlip records. Their
+    recVerInstance values for PNG/JPEG are 0x6E00/0x46A0 in these Word Data
+    streams, followed by recType and recLen. The embedded file begins 25 bytes
+    after the record header and ends exactly at header_start + 8 + recLen.
+    Scanning raw image signatures instead of records produces false headers
+    inside compressed image data and can miss real images, shifting all later
+    anchors onto the wrong question.
+    """
+    patterns = (
+        (bytes.fromhex("006e1ef0"), "png", b"\x89PNG\r\n\x1a\n"),
+        (bytes.fromhex("a0461df0"), "jpg", b"\xff\xd8\xff"),
+    )
+    found = []
+    for pattern, ext, magic in patterns:
+        pos = 0
+        while True:
+            header = blob.find(pattern, pos)
+            if header < 0:
                 break
-            continue
-        if marker == 0x01 or 0xD0 <= marker <= 0xD7:
-            continue
-        if i + 2 > n:
-            return None
-        seglen = struct.unpack_from(">H", blob, i)[0]
-        if seglen < 2 or i + seglen > n:
-            return None
-        i += seglen
-    return None
-
-
-def raster_images(blob: bytes) -> list[dict]:
-    found, start = [], 0
-    while True:
-        j = blob.find(b"\xff\xd8\xff", start)
-        if j < 0:
-            break
-        end = jpeg_end(blob, j)
-        if end and end - j >= 100:
-            found.append({"ext": "jpg", "start": j, "data": blob[j:end]})
-            start = end
-        else:
-            start = j + 3
-    start = 0
-    while True:
-        j = blob.find(b"\x89PNG\r\n\x1a\n", start)
-        if j < 0:
-            break
-        iend = blob.find(b"IEND", j + 8)
-        if iend > 0:
-            end = iend + 8
-            found.append({"ext": "png", "start": j, "data": blob[j:end]})
-            start = end
-        else:
-            start = j + 8
-    return sorted(found, key=lambda x: x["start"])
+            _ver_inst, _rec_type, rec_len = struct.unpack_from("<HHI", blob, header)
+            end = header + 8 + rec_len
+            image_start = header + 25
+            if (
+                end <= len(blob)
+                and blob[image_start : image_start + len(magic)] == magic
+            ):
+                found.append(
+                    {
+                        "ext": ext,
+                        "start": image_start,
+                        "end": end,
+                        "data": blob[image_start:end],
+                        "record_header": header,
+                    }
+                )
+            pos = header + 1
+    return sorted(found, key=lambda x: x["record_header"])
 
 
 def clean(s: str) -> str:
@@ -251,8 +225,8 @@ def main() -> None:
     )
 
     occurrences, seen, index = 0, {}, []
-    for stream_name, blob in sorted(streams.items(), key=lambda kv: (kv[0] != "Data", kv[0])):
-        for item in raster_images(blob):
+    for stream_name, blob in (("Data", streams.get("Data", b"")),):
+        for item in officeart_images(blob):
             occurrences += 1
             digest = hashlib.sha256(item["data"]).hexdigest()
             if digest in seen:

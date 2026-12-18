@@ -36,7 +36,7 @@ GRADE_DISPLAY = {
 
 
 def fmt_score(value: float) -> str:
-    text = f"{value:.4f}".rstrip("0").rstrip(".")
+    text = f"{value:.2f}".rstrip("0").rstrip(".")
     return text if text else "0"
 
 
