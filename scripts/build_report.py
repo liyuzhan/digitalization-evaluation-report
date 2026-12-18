@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 
 from docx import Document
-from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Inches, Pt
@@ -137,14 +137,22 @@ def insert_labeled_before(anchor, label: str, value: str):
 def insert_basis_before(anchor, value: str):
     p = anchor.insert_paragraph_before()
     label = p.add_run("判定依据：")
-    set_run_font(label, "仿宋_GB2312", 10.5, True)
-    prefix = next((x for x in ("原有场景", "改造场景") if value.startswith(x)), "")
-    if prefix:
-        run = p.add_run(prefix)
-        set_run_font(run, "仿宋_GB2312", 10.5, True)
-        value = value[len(prefix) :]
+    set_run_font(label, "仿宋_GB2312", 16, True)
     run = p.add_run(value)
-    set_run_font(run, "仿宋_GB2312", 10.5, False)
+    set_run_font(run, "仿宋_GB2312", 16, False)
+    ppr = p._p.get_or_add_pPr()
+    spacing = ppr.find(qn("w:spacing"))
+    if spacing is None:
+        spacing = OxmlElement("w:spacing")
+        ppr.append(spacing)
+    spacing.set(qn("w:line"), "240")
+    spacing.set(qn("w:lineRule"), "auto")
+    ind = ppr.find(qn("w:ind"))
+    if ind is None:
+        ind = OxmlElement("w:ind")
+        ppr.append(ind)
+    ind.set(qn("w:firstLine"), "640")
+    ind.set(qn("w:firstLineChars"), "200")
     return p
 
 
@@ -180,6 +188,7 @@ def set_scenario_desc(cell, text: str) -> None:
         text = text[len(prefix) :]
     run = p.add_run(text)
     set_run_font(run, "仿宋_GB2312", 10.5, False)
+    p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
 
 
 def insert_image_before(anchor, path: Path) -> None:
@@ -195,6 +204,15 @@ def insert_image_before(anchor, path: Path) -> None:
         ppr.append(spacing)
     spacing.set(qn("w:line"), "240")
     spacing.set(qn("w:lineRule"), "auto")
+    ind = ppr.find(qn("w:ind"))
+    if ind is None:
+        ind = OxmlElement("w:ind")
+        ppr.append(ind)
+    for attr in (
+        "left", "leftChars", "right", "rightChars",
+        "firstLine", "firstLineChars", "hanging", "hangingChars",
+    ):
+        ind.set(qn(f"w:{attr}"), "0")
     p.add_run().add_picture(str(path), width=Inches(w * scale), height=Inches(h * scale))
 
 
@@ -225,13 +243,17 @@ def insert_items(anchor, items: list[dict], image_dir: Path) -> None:
         i = j
 
 
-def apply_ch2_format(paragraph, text: str) -> None:
+def apply_ch2_format(paragraph, text: str, page_break_after: bool = False) -> None:
     for child in list(paragraph._p):
         if child.tag != qn("w:pPr"):
             paragraph._p.remove(child)
     run = paragraph.add_run(text)
     set_run_font(run, "仿宋_GB2312", 16)
+    paragraph.style = "Normal"
     ppr = paragraph._p.get_or_add_pPr()
+    for tag in ("w:outlineLvl", "w:numPr"):
+        for node in list(ppr.findall(qn(tag))):
+            ppr.remove(node)
     spacing = ppr.find(qn("w:spacing"))
     if spacing is None:
         spacing = OxmlElement("w:spacing")
@@ -247,6 +269,8 @@ def apply_ch2_format(paragraph, text: str) -> None:
             del ind.attrib[qn(f"w:{attr}")]
     ind.set(qn("w:firstLine"), "640")
     ind.set(qn("w:firstLineChars"), "200")
+    if page_break_after:
+        paragraph.add_run().add_break(WD_BREAK.PAGE)
 
 
 def main() -> None:
@@ -286,7 +310,9 @@ def main() -> None:
     ch22_head = first(lambda p: p.text.strip().startswith("2.2"), "2.2 heading")
     ch22_body_idx = next_index(ch22_head, lambda p: not p.text.strip())
     apply_ch2_format(orig[ch21_body_idx], config["ch2_21"])
-    apply_ch2_format(orig[ch22_body_idx], config["ch2_22"])
+    apply_ch2_format(orig[ch22_body_idx], config["ch2_22"], page_break_after=True)
+    for idx in (ch21_head, ch21_body_idx, ch22_head):
+        orig[idx].paragraph_format.keep_with_next = True
 
     onsite = orig[first(lambda p: "到访XXX" in p.text, "3.1.2 company")]
     replace_text_span(onsite, "XXX", config["company"])

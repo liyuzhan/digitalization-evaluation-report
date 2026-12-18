@@ -53,6 +53,11 @@ def main() -> None:
         "tables": len(doc.tables),
     }
     checks["image_count_ok"] = checks["inline_shapes"] == checks["expected_inline_shapes"]
+    checks["anchor_coverage_ok"] = all(
+        sum(1 for item in section["items"] if item["type"] in {"image", "missing_image"})
+        == int(section.get("anchor_count", -1))
+        for section in data["base"] + data["scenarios"]
+    )
     checks["date_placeholders_unfilled"] = full.count("2026年XX月XX日") == 2
     checks["cover_company_ok"] = any(p.text.strip() == config["company"] for p in doc.paragraphs[:30])
 
@@ -66,6 +71,9 @@ def main() -> None:
         spacing = p._p.get_or_add_pPr().find(qn("w:spacing"))
         if not (
             run_font_ok(p.runs[0], "仿宋_GB2312", 16)
+            and p.style.name == "Normal"
+            and p._p.get_or_add_pPr().find(qn("w:outlineLvl")) is None
+            and p._p.get_or_add_pPr().find(qn("w:numPr")) is None
             and ind is not None
             and ind.get(qn("w:firstLineChars")) == "200"
             and spacing is not None
@@ -74,6 +82,15 @@ def main() -> None:
         ):
             ch2_ok = False
     checks["chapter2_format_ok"] = ch2_ok
+    p21 = next((x for x in doc.paragraphs if x.text == config["ch2_21"]), None)
+    p22 = next((x for x in doc.paragraphs if x.text == config["ch2_22"]), None)
+    checks["chapter2_keep_together_ok"] = bool(
+        p21 is not None
+        and p22 is not None
+        and p21.paragraph_format.keep_with_next is True
+        and len(p22._p.findall(".//" + qn("w:br"))) == 1
+        and p22._p.findall(".//" + qn("w:br"))[0].get(qn("w:type")) == "page"
+    )
 
     option_paragraphs = [p for p in doc.paragraphs if p.text.startswith("具体选项：")]
     checks["base_option_count"] = len(option_paragraphs)
@@ -101,16 +118,22 @@ def main() -> None:
     basis = [p for p in doc.paragraphs if p.text.startswith("判定依据：")]
     basis_ok = len(basis) == 16
     for p in basis:
-        if len(p.runs) != 3:
+        if len(p.runs) != 2:
             basis_ok = False
             break
-        label, prefix, rest = p.runs
+        label, value = p.runs
+        ind = p._p.get_or_add_pPr().find(qn("w:ind"))
+        spacing = p._p.get_or_add_pPr().find(qn("w:spacing"))
         if not (
-            label.bold is True
-            and prefix.text in {"原有场景", "改造场景"}
-            and prefix.bold is True
-            and rest.bold is False
-            and all(run_font_ok(r, "仿宋_GB2312", 10.5) for r in p.runs)
+            label.text == "判定依据："
+            and label.bold is True
+            and value.bold is False
+            and all(run_font_ok(r, "仿宋_GB2312", 16) for r in p.runs)
+            and ind is not None
+            and ind.get(qn("w:firstLineChars")) == "200"
+            and spacing is not None
+            and spacing.get(qn("w:line")) == "240"
+            and spacing.get(qn("w:lineRule")) == "auto"
         ):
             basis_ok = False
     checks["scenario_basis_format_ok"] = basis_ok
@@ -118,7 +141,8 @@ def main() -> None:
     scenario_table = next(t for t in doc.tables if len(t.rows) == 17 and "产品设计" in t.cell(1, 1).text)
     desc_ok = True
     for row in range(1, 17):
-        runs = scenario_table.cell(row, 3).paragraphs[0].runs
+        paragraph = scenario_table.cell(row, 3).paragraphs[0]
+        runs = paragraph.runs
         text = scenario_table.cell(row, 3).text
         prefix = next((x for x in ("原有场景", "改造场景") if text.startswith(x)), "")
         if not (
@@ -128,6 +152,8 @@ def main() -> None:
             and runs[0].bold is True
             and runs[1].bold is False
             and all(run_font_ok(r, "仿宋_GB2312", 10.5) for r in runs)
+            and paragraph.alignment is not None
+            and int(paragraph.alignment) == 3
         ):
             desc_ok = False
     checks["scenario_table_description_format_ok"] = desc_ok
@@ -194,6 +220,14 @@ def main() -> None:
         and p._p.pPr.find(qn("w:spacing")) is not None
         and p._p.pPr.find(qn("w:spacing")).get(qn("w:line")) == "240"
         and p._p.pPr.find(qn("w:spacing")).get(qn("w:lineRule")) == "auto"
+        and p._p.pPr.find(qn("w:ind")) is not None
+        and all(
+            (p._p.pPr.find(qn("w:ind")).get(qn(f"w:{attr}")) or "0") == "0"
+            for attr in (
+                "left", "leftChars", "right", "rightChars",
+                "firstLine", "firstLineChars", "hanging", "hangingChars",
+            )
+        )
         for p in image_paragraphs
     )
 

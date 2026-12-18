@@ -389,6 +389,7 @@ def main() -> None:
                 "max_score": max_score,
                 "choices": choices,
                 "items": item_list(starts[i], end, name),
+                "anchor_count": sum(int(paras[j]["pics"]) for j in range(starts[i], end + 1)),
             }
         )
         all_scores.append(score)
@@ -408,6 +409,7 @@ def main() -> None:
                 "definition": info["description"],
                 "summary": info["description"],
                 "items": item_list(start, end, name),
+                "anchor_count": sum(int(paras[j]["pics"]) for j in range(start, end + 1)),
             }
         )
 

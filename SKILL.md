@@ -15,7 +15,7 @@ description: "根据评测报告模板、现场评测打分表和企业评测验
 
 - 评测报告模板：`.docx`
 - 现场评测打分表：`.xlsx`
-- 企业评测验收汇编：`.doc`；若为`.docx`，先提取为同一数据模式，不得改变段落和图片锚点顺序
+- 企业评测验收汇编：`.doc` 或 `.docx`，由Skill自动识别格式并提取为统一数据模式，不得改变段落和图片锚点顺序
 
 运行环境需有Python以及`python-docx`、`openpyxl`、`Pillow`。旧版`.doc`使用Skill自带解析器，不要求LibreOffice；仅当环境提供Office/LibreOffice时做最终逐页渲染。
 
@@ -36,8 +36,8 @@ python scripts/prepare_inputs.py \
 ### 2. 解析汇编
 
 ```bash
-python scripts/extract_legacy_doc.py \
-  --doc <workdir/inputs/汇编.doc> \
+python scripts/extract_compilation.py \
+  --input <workdir/inputs/汇编.doc或汇编.docx> \
   --outdir <workdir/extracted/compilation>
 ```
 
@@ -47,7 +47,7 @@ python scripts/extract_legacy_doc.py \
 - `image_index.json`中非`INVALID`的图片出现次数；
 - 人工抽查重复图片和缺图位置。
 
-若锚点数大于有效图片数，为每个无嵌入图片的锚点传一个`--missing-anchor`；标题串段时传`--caption-override`。不得用顺延映射掩盖差额。
+脚本对`.doc`和`.docx`输出相同模式。若锚点数大于有效图片数，为每个无嵌入图片的锚点传一个`--missing-anchor`；标题串段时传`--caption-override`。不得用顺延映射掩盖差额。生成后必须确认15个基础项与16个场景的“图片＋缺图标题”数量等于各自图片锚点数。
 
 ### 3. 生成报告数据
 
@@ -98,12 +98,13 @@ python scripts/validate_report.py \
 - 15个基础题和第四章分数：打分表。
 - 16个经营场景汇总表和判定依据：汇编。
 - 模板已有格式：只替换文字/数字，不主动设置字体、字号、加粗或下划线。
-- 第二章正文：仿宋_GB2312、三号、首行缩进2字符、单倍行距。
+- 第二章正文：Normal正文样式，禁止outlineLvl/大纲级别；仿宋_GB2312、三号、首行缩进2字符、单倍行距；两节合占1页。
 - 基础题具体选项：打“√”的原文，不加“☑”和分值，仿宋_GB2312三号。
 - 基础题得分：只写一个阿拉伯数字。
-- 附件2只放图片标题和图片；场景正文只放判定等级、判定依据、图片标题和图片。
+- 附件2一般只放图片标题和图片；场景正文只放判定等级、判定依据、图片标题和图片。
+- 场景“判定依据”整行为仿宋_GB2312三号、首行缩进2字符、单倍行距；仅“判定依据：”加粗，后面的文字不加粗。
 - 数字化成效四项在汇编包含足够改造前后数据时，于“证明材料：”下增加计算说明；文字为仿宋_GB2312三号、首行缩进2字符、单倍行距。计算升降与打分表冲突时，保留计算事实，并注明具体选项和得分仍按打分表填写。
 - 经营场景描述中的“原有场景/改造场景”：仿宋_GB2312五号加粗，其余五号不加粗。
-- 图片居中、单倍行距，保持比例。
+- 图片居中、单倍行距，保持比例；图片段落清除左右缩进、首行缩进、悬挂缩进等特殊格式，所有缩进均为0。
 
 完整规则以 [references/report_rules.md](references/report_rules.md) 为准。
