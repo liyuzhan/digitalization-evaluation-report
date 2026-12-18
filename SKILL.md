@@ -1,11 +1,13 @@
 ---
 name: digitalization-evaluation-report
-description: "根据评测报告模板、现场评测打分表和企业评测验收汇编生成完整的中小企业数字化水平评测报告。适用于需要填写15个基础采集项、16个经营场景、3.3定级表、第四章分数、佐证图片及严格保留Word模板格式的任务。"
+description: "根据评测报告模板、现场评测打分表和企业评测验收汇编生成含数字化成效计算说明的中小企业数字化水平评测报告。可通过 /digitalization-evaluation-report 调用；适用于15个基础采集项、16个经营场景、3.3定级表、第四章分数、佐证图片及严格模板格式任务。"
 ---
 
 # 数字化水平评测报告编制
 
 用确定性脚本处理大体积旧版Word、图片锚点、分数勾稽和模板格式，避免手工抄录或重写模板。
+
+在支持斜杠命令列表的 Codex 中输入 `/digitalization-evaluation-report`，从列表选择本 Skill。
 
 开始前完整读取 [references/report_rules.md](references/report_rules.md)。生成 `project_config.json` 前读取 [references/project_config.md](references/project_config.md)。
 
@@ -55,10 +57,11 @@ python scripts/build_report_data.py \
   --scorebook <workdir/inputs/打分表.xlsx> \
   --out <workdir/extracted/compilation/report_data.json> \
   [--missing-anchor 段落号:数量 ...] \
-  [--caption-override "段落号|图片标题" ...]
+  [--caption-override "段落号|图片标题" ...] \
+  [--effect-calc-file <可选的计算说明JSON>]
 ```
 
-核对输出中的`totals`、15个基础项和16个场景。基础题选项来自打分表打“√”行；经营场景等级和描述来自汇编场景表。
+核对输出中的`totals`、15个基础项、16个场景和`effect_calculations`。脚本会从汇编识别绿色低碳、产品质量、市场表现、价值效益的改造前后数据，计算指标和升降结论；汇编数据不足时不生成该说明，也可用`--effect-calc-file`人工补充。
 
 ### 4. 生成项目配置
 
@@ -99,6 +102,7 @@ python scripts/validate_report.py \
 - 基础题具体选项：打“√”的原文，不加“☑”和分值，仿宋_GB2312三号。
 - 基础题得分：只写一个阿拉伯数字。
 - 附件2只放图片标题和图片；场景正文只放判定等级、判定依据、图片标题和图片。
+- 数字化成效四项在汇编包含足够改造前后数据时，于“证明材料：”下增加计算说明；文字为仿宋_GB2312三号、首行缩进2字符、单倍行距。计算升降与打分表冲突时，保留计算事实，并注明具体选项和得分仍按打分表填写。
 - 经营场景描述中的“原有场景/改造场景”：仿宋_GB2312五号加粗，其余五号不加粗。
 - 图片居中、单倍行距，保持比例。
 

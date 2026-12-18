@@ -166,6 +166,26 @@ def main() -> None:
         r.bold is True and r.underline is True for r in numeric_runs
     ) and len(numeric_runs) == 5
 
+    effect_ok = True
+    effect_expected = data.get("effect_calculations") or {}
+    for text in effect_expected.values():
+        p = next((x for x in doc.paragraphs if x.text == text), None)
+        if p is None or not p.runs:
+            effect_ok = False
+            continue
+        ind = p._p.get_or_add_pPr().find(qn("w:ind"))
+        spacing = p._p.get_or_add_pPr().find(qn("w:spacing"))
+        if not (
+            all(run_font_ok(r, "仿宋_GB2312", 16) for r in p.runs)
+            and ind is not None
+            and ind.get(qn("w:firstLineChars")) == "200"
+            and spacing is not None
+            and spacing.get(qn("w:line")) == "240"
+            and spacing.get(qn("w:lineRule")) == "auto"
+        ):
+            effect_ok = False
+    checks["effect_calculations_format_ok"] = effect_ok
+
     image_paragraphs = [p for p in doc.paragraphs if p._p.findall(".//" + qn("w:drawing"))]
     checks["all_images_centered_single_spaced"] = len(image_paragraphs) == checks["inline_shapes"] and all(
         p.alignment is not None

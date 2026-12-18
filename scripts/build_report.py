@@ -148,6 +148,26 @@ def insert_basis_before(anchor, value: str):
     return p
 
 
+def insert_effect_calculation_before(anchor, text: str):
+    p = anchor.insert_paragraph_before()
+    run = p.add_run(text)
+    set_run_font(run, "仿宋_GB2312", 16)
+    ppr = p._p.get_or_add_pPr()
+    spacing = ppr.find(qn("w:spacing"))
+    if spacing is None:
+        spacing = OxmlElement("w:spacing")
+        ppr.append(spacing)
+    spacing.set(qn("w:line"), "240")
+    spacing.set(qn("w:lineRule"), "auto")
+    ind = ppr.find(qn("w:ind"))
+    if ind is None:
+        ind = OxmlElement("w:ind")
+        ppr.append(ind)
+    ind.set(qn("w:firstLine"), "640")
+    ind.set(qn("w:firstLineChars"), "200")
+    return p
+
+
 def set_scenario_desc(cell, text: str) -> None:
     p = cell.paragraphs[0]
     for child in list(p._p):
@@ -367,6 +387,9 @@ def main() -> None:
         replace_simple(orig[score], "得分：")
         orig[score].add_run(fmt_score(section["score"]))
         replace_simple(orig[proof], "证明材料：")
+        calculation = (data.get("effect_calculations") or {}).get(section["name"])
+        if calculation:
+            insert_effect_calculation_before(orig[anchor], calculation)
         insert_items(orig[anchor], section["items"], args.images.resolve())
 
     # 16 scenarios: only level, basis, image titles/images.

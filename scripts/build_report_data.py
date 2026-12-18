@@ -104,7 +104,136 @@ def parse_args() -> argparse.Namespace:
         default=[],
         help="paragraph|caption; repeat as needed",
     )
+    ap.add_argument(
+        "--effect-calc-file",
+        type=Path,
+        help="optional JSON mapping indicator name to calculation explanation; overrides auto-extraction",
+    )
     return ap.parse_args()
+
+
+def concluding_word(delta: float, tolerance: float = 1e-9) -> str:
+    if abs(delta) <= tolerance:
+        return "持平"
+    return "增加" if delta > 0 else "降低"
+
+
+def comparison_suffix(calculated: str, selected_labels: list[str]) -> str:
+    selected = selected_labels[0] if selected_labels else ""
+    if selected == calculated:
+        return f"与打分表勾选“{selected}”一致。"
+    if selected in {"增加", "降低", "持平"}:
+        return (
+            f"打分表勾选“{selected}”，与汇编数据计算结果不一致；"
+            "本报告具体选项和得分仍按打分表填写。"
+        )
+    return ""
+
+
+def build_effect_calculations(paras: list[dict], base: list[dict]) -> dict[str, str]:
+    """Extract efficiency calculations only when the compilation contains enough numeric evidence."""
+    raw = [x["text"] for x in paras]
+    result: dict[str, str] = {}
+    selected = {
+        sec["name"]: [x["label"] for x in sec["choices"]]
+        for sec in base
+        if sec["name"] in {"绿色低碳", "产品质量", "市场表现", "价值效益"}
+    }
+
+    green = next((t for t in raw if "综合能源消费量" in t and "营业收入" in t), "")
+    gm = re.search(
+        r"消费量[为是]?\[?([\d,.]+)\]?[^。；\n]*?吨标准煤.*?"
+        r"数据[为是]?\[?([\d,.]+)\]?[^。；\n]*?吨标准煤.*?"
+        r"营业收入[为是]?\[?([\d,.]+)\]?\s*百元.*?"
+        r"营业收入[为是]?\[?([\d,.]+)\]?\s*百元",
+        green,
+    )
+    if gm:
+        e0, e1, r0, r1 = [float(x.replace(",", "")) for x in gm.groups()]
+        if r0 and r1:
+            periods = re.findall(r"\d{4}年\d+[-—~至]\d+月", green)
+            before_label = f"改造前（{periods[0]}）" if len(periods) >= 1 else "改造前"
+            after_label = f"改造后（{periods[1]}）" if len(periods) >= 2 else "改造后"
+            m0, m1 = e0 / r0 * 1000, e1 / r1 * 1000  # kgce per 100 yuan revenue
+            delta = (m1 - m0) / m0 * 100 if m0 else 0.0
+            conclusion = concluding_word(m1 - m0)
+            direction = f"降低约{abs(delta):.2f}%" if delta < 0 else f"增加约{delta:.2f}%"
+            result["绿色低碳"] = (
+                f"计算说明：{before_label}综合能源消费量为{e0:,.2f}吨标准煤、营业收入为{r0:,.2f}百元，"
+                f"每百元营业收入综合能源消费量＝{e0:,.2f}÷{r0:,.2f}×1000≈{m0:.4f}千克标准煤；"
+                f"{after_label}综合能源消费量为{e1:,.2f}吨标准煤、营业收入为{r1:,.2f}百元，"
+                f"每百元营业收入综合能源消费量＝{e1:,.2f}÷{r1:,.2f}×1000≈{m1:.4f}千克标准煤。"
+                f"改造后较改造前{direction}，结论为{conclusion}；"
+                f"{comparison_suffix(conclusion, selected.get('绿色低碳', []))}"
+            )
+
+    quality_candidates = [t for t in raw if "改造前" in t and "改造后" in t and "合格率" in t]
+    qm = None
+    quality_text = ""
+    for text in quality_candidates:
+        qm = re.search(
+            r"改造前产品合格率平均值[为是：:]*\s*(\d+(?:\.\d+)?)\s*%.*?"
+            r"改造后产品合格率[为是：:]*\s*(\d+(?:\.\d+)?)\s*%",
+            text,
+        )
+        if qm:
+            quality_text = text
+            break
+    if qm:
+        q0, q1 = float(qm.group(1)), float(qm.group(2))
+        diff = q1 - q0
+        rel = diff / q0 * 100 if q0 else 0.0
+        conclusion = concluding_word(diff)
+        periods = re.findall(r"\d{4}年\d+[-—~至]\d+月", quality_text)
+        before_label = f"改造前（{periods[0]}）" if len(periods) >= 1 else "改造前"
+        after_label = f"改造后（{periods[1]}）" if len(periods) >= 2 else "改造后"
+        direction = f"提高{diff:.2f}个百分点" if diff > 0 else f"下降{abs(diff):.2f}个百分点" if diff < 0 else "持平"
+        result["产品质量"] = (
+            f"计算说明：{before_label}月均产品合格率为{q0:.2f}%，{after_label}为{q1:.2f}%，"
+            f"改造后较改造前{direction}（相对变化约{rel:.2f}%），结论为{conclusion}；"
+            f"{comparison_suffix(conclusion, selected.get('产品质量', []))}"
+        )
+
+    market = next((t for t in raw if "人均营业收入" in t and "员工人数" in t), "")
+    after_people_m = re.search(r"(?:上年|上年度)员工人数[为是：:]*\s*\[?\s*(\d+)\s*\]?\s*人", market)
+    after_rev_m = re.search(r"(?:上年|上年度).{0,80}?营业收入[为是：:]*\s*\[?\s*([\d,.]+)\s*\]?\s*万元", market)
+    before_people_m = re.search(r"前年员工人数[为是：:]*\s*\[?\s*(\d+)\s*\]?\s*人", market)
+    before_rev_m = re.search(r"前年员工人数.{0,80}?营业收入[为是：:]*\s*\[?\s*([\d,.]+)\s*\]?\s*万元", market)
+    if after_people_m and after_rev_m and before_people_m and before_rev_m:
+        after_people = float(after_people_m.group(1))
+        after_rev = float(after_rev_m.group(1).replace(",", ""))
+        before_people = float(before_people_m.group(1))
+        before_rev = float(before_rev_m.group(1).replace(",", ""))
+        if after_people and before_people:
+            before_pc, after_pc = before_rev / before_people, after_rev / after_people
+            diff = after_pc - before_pc
+            pct = diff / before_pc * 100 if before_pc else 0.0
+            conclusion = concluding_word(diff)
+            direction = f"增加{diff:.2f}万元/人，增幅约{pct:.2f}%" if diff > 0 else f"减少{abs(diff):.2f}万元/人，降幅约{abs(pct):.2f}%" if diff < 0 else "持平"
+            result["市场表现"] = (
+                f"计算说明：改造前（前年）人均营业收入＝{before_rev:,.2f}÷{before_people:.0f}≈{before_pc:.2f}万元/人；"
+                f"改造后（上年）人均营业收入＝{after_rev:,.2f}÷{after_people:.0f}≈{after_pc:.2f}万元/人，"
+                f"改造后较改造前{direction}，结论为{conclusion}；"
+                f"{comparison_suffix(conclusion, selected.get('市场表现', []))}"
+            )
+
+            value = next((t for t in raw if "每百元营业收入中的成本" in t and "营业成本" in t), "")
+            vm = re.search(r"(\d{4})年营业成本([\d,.]+)万元[^。]*?(\d{4})年营业成本([\d,.]+)万元", value)
+            if vm:
+                y1, c1s, y0, c0s = vm.groups()
+                c0, c1 = float(c0s.replace(",", "")), float(c1s.replace(",", ""))
+                v0, v1 = c0 / before_rev * 100, c1 / after_rev * 100
+                vd = v1 - v0
+                vp = vd / v0 * 100 if v0 else 0.0
+                vc = concluding_word(vd)
+                vdir = f"增加{vd:.2f}元，增幅约{vp:.2f}%" if vd > 0 else f"减少{abs(vd):.2f}元，降幅约{abs(vp):.2f}%" if vd < 0 else "持平"
+                result["价值效益"] = (
+                    f"计算说明：改造前（{y0}年）每百元营业收入成本＝{c0:,.2f}÷{before_rev:,.2f}×100≈{v0:.2f}元；"
+                    f"改造后（{y1}年）每百元营业收入成本＝{c1:,.2f}÷{after_rev:,.2f}×100≈{v1:.2f}元，"
+                    f"改造后较改造前{vdir}，结论为{vc}；"
+                    f"{comparison_suffix(vc, selected.get('价值效益', []))}"
+                )
+    return result
 
 
 def main() -> None:
@@ -288,9 +417,15 @@ def main() -> None:
     total = round(sum(all_scores), 4)
     scenario_level = ws2["B29"].value or ""
     overall_level = ws1["I5"].value or ""
+    effect_calculations = build_effect_calculations(paras, base)
+    if args.effect_calc_file:
+        effect_calculations.update(
+            json.loads(args.effect_calc_file.resolve().read_text("utf-8"))
+        )
     data = {
         "base": base,
         "scenarios": scenarios,
+        "effect_calculations": effect_calculations,
         "totals": {
             "base_score": total,
             "foundation_score": foundation,
@@ -317,6 +452,7 @@ def main() -> None:
                 "missing_image_anchors": sum(
                     1 for s in base + scenarios for x in s["items"] if x["type"] == "missing_image"
                 ),
+                "effect_calculations": sorted(effect_calculations),
                 "totals": data["totals"],
             },
             ensure_ascii=False,
